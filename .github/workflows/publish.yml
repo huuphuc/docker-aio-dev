@@ -1,0 +1,169 @@
+# Build, test and publish huuphuc/aio-dev (linux/amd64 + linux/arm64).
+#
+# - Push a git tag "v*" (e.g. v1.0): publishes <git tag> and latest.
+# - Run manually from the Actions tab: publishes <YYYYMMDD> and latest.
+#
+# Images are always built without cache so they pick up the latest PHP, Go, Node, Claude Code
+# and Ubuntu packages. Nothing is tagged unless every build, test and vulnerability scan
+# (CRITICAL/HIGH with a fix available) passes.
+name: Publish
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: huuphuc/aio-dev
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - id: vars
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            tag=$(printf '%s' "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9_.-' '-')
+          else
+            tag=$(date -u +%Y%m%d)
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.arch }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build for test
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          pull: true
+          no-cache: true
+          tags: aio-dev
+
+      - name: Smoke test
+        run: |
+          TEST_ONLY=1 ./build.sh
+          info=$(docker run --rm aio-dev sh -c \
+            'echo "PHP $(php -r "echo PHP_VERSION;"), $(go version | cut -d" " -f3), Node $(node -v), Claude Code $(claude --version | cut -d" " -f1), nginx $(dpkg-query -W -f="\${Version}" nginx), Ubuntu $(. /etc/os-release; echo "${VERSION%% *}")"')
+          echo "${{ matrix.arch }}: ${info}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Vulnerability scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: aio-dev
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      # Same build as above, served from the builder's local cache.
+      - name: Push by digest
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.tag }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Create multi-arch tags
+        working-directory: /tmp/digests
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          pinned="$IMAGE:$TAG"
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]] && docker buildx imagetools inspect "$pinned" >/dev/null 2>&1; then
+            echo "::error::$pinned already exists on Docker Hub. Release tags are never overwritten; push a new git tag instead."
+            exit 1
+          fi
+
+          args=(-t "$pinned" -t "$IMAGE:latest")
+          for digest in *; do args+=("$IMAGE@sha256:$digest"); done
+          docker buildx imagetools create "${args[@]}"
+          docker buildx imagetools inspect "$pinned"
+
+          {
+            echo "### Published"
+            echo "- \`$pinned\`"
+            echo "- \`$IMAGE:latest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  docs:
+    name: Update Docker Hub description
+    needs: publish
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # Requires a Docker Hub token with Read, Write, Delete scope.
+      - uses: peter-evans/dockerhub-description@v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ env.IMAGE }}
+          short-description: Nginx + PHP-FPM + Go + Node + Claude Code sandbox for local development
+          enable-url-completion: true

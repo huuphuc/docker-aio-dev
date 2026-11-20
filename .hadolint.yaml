@@ -1,0 +1,7 @@
+ignored:
+  # Unpinned apt and npm packages are intentional: the image should pick up the latest
+  # PHP, Ubuntu and pnpm releases on every build.
+  - DL3008
+  - DL3016
+  # USER dev: the user is created in the image, so the name always resolves.
+  - DL3066
