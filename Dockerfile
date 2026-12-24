@@ -1,4 +1,4 @@
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 LABEL org.opencontainers.image.authors="huuphuc <phucbkit@gmail.com>" \
       org.opencontainers.image.description="Nginx + PHP-FPM + Go + Node + Claude Code sandbox for local development" \

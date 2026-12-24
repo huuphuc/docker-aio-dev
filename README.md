@@ -1,6 +1,6 @@
 # aio-dev (nginx + PHP-FPM + Go + Node + Claude Code)
 
-All-in-one **local development sandbox** on Ubuntu 24.04: nginx and PHP-FPM serve your project,
+All-in-one **local development sandbox** on Ubuntu 26.04: nginx and PHP-FPM serve your project,
 Go and Node are ready for builds and tooling, and Claude Code runs as a non-root user so it can work
 without permission prompts inside the container.
 Docker Hub: [`huuphuc/aio-dev`](https://hub.docker.com/r/huuphuc/aio-dev) ·
