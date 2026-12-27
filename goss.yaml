@@ -49,6 +49,12 @@ command:
     stdout:
       - "/^{{.Env.EXPECTED_PHP_VERSION}}$/"
 
+  PHP comes from the Sury repository:
+    exec: sh -c 'dpkg-query -W -f="\${Version}\n" php{{.Env.EXPECTED_PHP_VERSION}}-fpm'
+    exit-status: 0
+    stdout:
+      - "/debsuryorg/"
+
   custom php.ini is loaded for the CLI:
     exec: php -r 'echo ini_get("display_errors");'
     exit-status: 0
@@ -99,6 +105,13 @@ command:
     stdout:
       - '/^go version go{{.Env.EXPECTED_GO_VERSION}}(\.[0-9]+)? linux\//'
       - "/^go-ok$/"
+
+  npm packs and installs a tarball:
+    exec: sh -c 'd=$(mktemp -d) && cd $d && mkdir pkg app && echo "{\"name\":\"goss-pkg\",\"version\":\"1.0.0\"}" > pkg/package.json && echo "module.exports=\"tar-ok\"" > pkg/index.js && (cd pkg && npm pack --silent) && cd app && npm init -y >/dev/null && npm install --silent ../pkg/goss-pkg-1.0.0.tgz && node -p "require(\"goss-pkg\")"'
+    exit-status: 0
+    timeout: 60000
+    stdout:
+      - "/^tar-ok$/"
 
   Node is the expected major version, with npm and pnpm:
     exec: sh -c 'node -v && npm -v && pnpm -v && node -e "console.log(\"node-ok\")"'

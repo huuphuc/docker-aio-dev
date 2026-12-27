@@ -10,21 +10,25 @@ ENV DEBIAN_FRONTEND=noninteractive \
     WORKDIR=/var/www/dev \
     DOCROOT=/var/www/dev/public
 
-# Base tools, nginx, gh and the ondrej/php PPA. Changes rarely, so it comes first.
+# Base tools, nginx, gh and the Sury PHP repository. Changes rarely, so it comes first.
+# The ondrej/php PPA publishes no PHP packages for Ubuntu 26.04. The base image's pebble
+# service manager is unused here (supervisord runs the services) and has known CVEs.
 RUN apt-get update -y && apt-get -y upgrade \
     && apt-get install -y --no-install-recommends \
        ca-certificates vim curl unzip git supervisor nginx sudo zsh less jq ripgrep procps \
        openssh-client xz-utils build-essential \
-       gnupg2 software-properties-common \
-    && add-apt-repository -y ppa:ondrej/php \
+    && curl -fsSL -o /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb \
+    && dpkg -i /tmp/debsuryorg-archive-keyring.deb \
+    && rm -f /tmp/debsuryorg-archive-keyring.deb \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg] https://packages.sury.org/php/ $(. /etc/os-release; echo "${VERSION_CODENAME}") main" \
+       > /etc/apt/sources.list.d/php.list \
     && install -d -m 0755 /etc/apt/keyrings \
     && curl -fsSL -o /etc/apt/keyrings/githubcli-archive-keyring.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
        > /etc/apt/sources.list.d/github-cli.list \
     && apt-get update -y \
     && apt-get install -y --no-install-recommends gh \
-    && apt-get purge -y --auto-remove software-properties-common gnupg2 \
-    && rm -rf /etc/nginx/sites-enabled/default /var/www/html \
+    && rm -rf /etc/nginx/sites-enabled/default /var/www/html /usr/bin/pebble \
     && ln -sf /dev/stdout /var/log/nginx/access.log \
     && ln -sf /dev/stderr /var/log/nginx/error.log \
     && rm -rf /var/lib/apt/lists/*
@@ -72,7 +76,7 @@ RUN arch=$(dpkg --print-architecture) \
 
 ARG PHP_VERSION=8.5
 
-# ppa.launchpadcontent.net returns 503 now and then; retry downloads instead of failing the build.
+# Package mirrors return 503 now and then; downloads are retried instead of failing the build.
 RUN echo 'Acquire::Retries "10";' > /etc/apt/apt.conf.d/80-retries \
     && apt-get update -y \
     && apt-get install -y --no-install-recommends \
