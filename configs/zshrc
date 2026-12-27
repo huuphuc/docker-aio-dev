@@ -1,0 +1,15 @@
+# History lives in ~/.local, which is a named volume, so it survives container rebuilds.
+HISTFILE=~/.local/state/zsh/history
+HISTSIZE=50000
+SAVEHIST=50000
+setopt share_history hist_ignore_dups
+
+autoload -Uz compinit && compinit -d ~/.cache/zcompdump
+
+autoload -Uz vcs_info
+precmd() { vcs_info }
+zstyle ':vcs_info:git:*' formats ' (%b)'
+setopt prompt_subst
+PROMPT='%F{cyan}%n@aio%f:%F{blue}%~%f%F{yellow}${vcs_info_msg_0_}%f %# '
+
+alias ll='ls -lah'
